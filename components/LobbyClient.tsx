@@ -1,65 +1,43 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { getSocket } from "../lib/socket";
-import Lobby from "./Lobby";
 
-interface Player {
-  id: string;
-  name: string;
-}
+import { useRouter } from "next/navigation";
+import { useSocket } from "../lib/useSocket";
+import type { LobbyState } from "../lib/types";
 
-interface GameSettings {
-  maxPlayers: number;
-  gameMode: string;
-  initialBalance: number; // Added missing property
-  firstPlayer: string; // Added missing property
-  turnOrder: string[]; // Added missing property
-  quickButtons: [number, number, number]; // Updated type to match expected type
-}
-
-interface LobbyType {
-  code: string;
-  hostId: string;
-  players: Player[];
-  gameSettings: GameSettings; // Added the missing property
-}
-
-export default function LobbyClient() {
+export default function LobbyClient({ initialCode = "" }: { initialCode?: string }) {
   const [name, setName] = useState("");
-  const [code, setCode] = useState("");
-  const [lobby, setLobby] = useState<LobbyType | null>(null);
-
-  const socket = getSocket();
+  const [code, setCode] = useState(initialCode);
+  const [error, setError] = useState("");
+  const { socket, playerId, connected, connectionError } = useSocket();
+  const router = useRouter();
 
   useEffect(() => {
-    socket.on("lobby-updated", (updatedLobby: LobbyType) => {
-      setLobby(updatedLobby);
-    });
-
-    socket.on("error-message", (msg: string) => {
-      alert(msg);
-    });
-
+    const onLobby = (lobby: LobbyState) => router.replace(`/${lobby.started ? "game" : "lobby"}/${lobby.code}`);
+    const onError = (message: string) => setError(message);
+    socket.on("lobby-updated", onLobby);
+    socket.on("error-message", onError);
+    if (connected && playerId) socket.emit("restore-session");
     return () => {
-      socket.off("lobby-updated");
-      socket.off("error-message");
+      socket.off("lobby-updated", onLobby);
+      socket.off("error-message", onError);
     };
-  }, [socket]);
+  }, [socket, router, connected, playerId]);
 
   const handleCreateLobby = () => {
-    if (!name) return alert("You must enter a name!");
-    socket.emit("create-lobby", name);
+    if (!connected || !playerId) return;
+    if (!name.trim()) return setError("Lütfen adınızı girin.");
+    setError("");
+    socket.emit("create-lobby", name.trim());
   };
 
   const handleJoinLobby = () => {
-    if (!name || !code) return alert("You must enter a name and lobby code!");
-    socket.emit("join-lobby", { code, name });
+    if (!connected || !playerId) return;
+    if (!name.trim() || !code.trim()) return setError("Adınızı ve lobi kodunu girin.");
+    setError("");
+    socket.emit("join-lobby", { code: code.trim().toUpperCase(), name: name.trim() });
   };
-
-  if (lobby) {
-    return <Lobby lobby={lobby} />;
-  }
 
   const UserIcon = () => (
     <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5 text-gray-400">
@@ -78,6 +56,7 @@ const KeyIcon = () => (
 
   return (
     <div className="bg-white rounded-2xl md:rounded-3xl shadow-2xl p-6 md:p-20 max-w-7xl w-full min-h-[600px] md:min-h-[780px] text-center transform transition-all duration-500 hover:scale-105">
+      {(error || connectionError || !connected) && <p role="status" className="mb-4 text-red-600">{error || connectionError || "Sunucuya bağlanılıyor..."}</p>}
       <div className="relative mb-8 md:mb-20">
         <div className="absolute inset-0 bg-blue-500 transform -skew-y-3 rounded-lg"></div>
         <h1 className="relative text-4xl md:text-7xl font-extrabold text-white py-4 md:py-6 tracking-wider" style={{ textShadow: '2px 2px 4px rgba(0,0,0,0.4)' }}>
@@ -93,6 +72,7 @@ const KeyIcon = () => (
           </div>
           <input
             id="name"
+            maxLength={40}
             type="text"
             placeholder="Enter Your Name..."
             value={name}
@@ -110,6 +90,7 @@ const KeyIcon = () => (
           <p className="text-lg md:text-xl text-gray-500 px-4 text-center">Start a new game and invite your friends.</p>
           <button
             onClick={handleCreateLobby}
+            disabled={!connected || !playerId}
             className="w-full max-w-md bg-gradient-to-r from-green-400 to-blue-500 hover:from-green-500 hover:to-blue-600 text-white font-bold py-4 md:py-6 px-8 md:px-10 rounded-full shadow-lg transform hover:-translate-y-1 transition duration-300 ease-in-out text-xl md:text-2xl"
           >
             Create
@@ -137,12 +118,14 @@ const KeyIcon = () => (
               type="text"
               placeholder="Lobby Code"
               value={code}
-              onChange={(e) => setCode(e.target.value)}
+              onChange={(e) => setCode(e.target.value.toUpperCase())}
+              maxLength={6}
               className="w-full border-2 border-gray-300 rounded-full p-4 md:p-6 pl-12 md:pl-16 text-lg md:text-2xl focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition"
             />
           </div>
           <button
             onClick={handleJoinLobby}
+            disabled={!connected || !playerId}
             className="w-full max-w-md bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white font-bold py-4 md:py-6 px-8 md:px-10 rounded-full shadow-lg transform hover:-translate-y-1 transition duration-300 ease-in-out text-xl md:text-2xl"
           >
             Join

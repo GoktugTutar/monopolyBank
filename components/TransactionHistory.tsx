@@ -1,13 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { getSocket } from "../lib/socket";
 
-interface Transaction {
-  id: string;
-  action: string;
-  details: any;
-}
+import type { Transaction } from "../lib/types";
 
 interface Player {
   id: string;
@@ -15,57 +10,37 @@ interface Player {
 }
 
 interface Props {
+  history: Transaction[];
   isHost: boolean;
   lobbyCode: string;
   players: Player[];
 }
 
-export default function TransactionHistory({ isHost, lobbyCode, players }: Props) {
-  const [history, setHistory] = useState<Transaction[]>([]);
+export default function TransactionHistory({ isHost, lobbyCode, players, history }: Props) {
   const socket = getSocket();
-
-  useEffect(() => {
-    socket.on("transaction-history", (transactions: Transaction[]) => {
-      console.log("📥 Transaction history güncellendi:", transactions);
-      setHistory(transactions);
-    });
-
-    socket.on("error-message", (msg: string) => {
-      console.log("❌ Error message alındı:", msg);
-      alert(msg);
-    });
-
-    return () => {
-      socket.off("transaction-history");
-      socket.off("error-message");
-    };
-  }, [socket]);
 
   const handleUndo = () => {
     socket.emit("undo-transaction", { code: lobbyCode });
   };
 
-  const handleUndoSpecific = (transactionId: string, transactionDetails: any, action: string) => {
-    const transactionText = getTransactionText(transactionDetails, action);
+  const handleUndoSpecific = (transaction: Transaction) => {
+    const transactionId = transaction.id;
+    const transactionText = getTransactionText(transaction);
     const confirmed = window.confirm(
       `Are you sure you want to undo this transaction?\n\n"${transactionText}"\n\nThis action cannot be undone.`
     );
     
     if (confirmed) {
-      console.log("🔄 Specific transaction undo request:", { transactionId, transactionDetails, action });
       socket.emit("undo-specific-transaction", { code: lobbyCode, transactionId });
     }
   };
 
-  const getTransactionText = (details: any, action: string) => {
-    if (action === "transfer") {
-      return `${getPlayerName(details.from)} → ${getPlayerName(details.to)} : ${details.amount.toLocaleString()}₺`;
-    } else if (action === "bank-add") {
-      return `Added from bank: +${details.amount.toLocaleString()}₺ → ${getPlayerName(details.playerId)}`;
-    } else if (action === "bank-remove") {
-      return `Removed from bank: -${details.amount.toLocaleString()}₺ → ${getPlayerName(details.playerId)}`;
+  const getTransactionText = (transaction: Transaction) => {
+    if (transaction.action === "transfer") {
+      return `${getPlayerName(transaction.details.from)} → ${getPlayerName(transaction.details.to)} : ${transaction.details.amount.toLocaleString()}₺`;
     }
-    return "Unknown transaction";
+    const details = transaction.details;
+    return `${transaction.action === "bank-add" ? "Added from bank: +" : "Removed from bank: -"}${details.amount.toLocaleString()}₺ → ${getPlayerName(details.playerId)}`;
   };
 
   const getPlayerName = (id: string) => {
@@ -178,7 +153,7 @@ export default function TransactionHistory({ isHost, lobbyCode, players }: Props
                     </div>
                     {isHost && (
                       <button
-                        onClick={() => handleUndoSpecific(tx.id, tx.details, tx.action)}
+                        onClick={() => handleUndoSpecific(tx)}
                         className="opacity-0 group-hover:opacity-100 bg-gradient-to-r from-red-500 to-pink-500 hover:from-red-600 hover:to-pink-600 text-white p-1 rounded-full shadow-md transform hover:scale-110 transition-all duration-300"
                         title="Undo this transaction"
                       >

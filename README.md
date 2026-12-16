@@ -123,22 +123,27 @@ monopoly_bank/
 
 ## 🔧 Configuration
 
-### Socket.IO CORS Configuration
+### Socket.IO Connection
 
-The server is configured to accept connections from:
-- `http://localhost:3000` (development)
-- `http://192.168.1.9:3000` (local network access)
+The browser connects to the same hostname as the page, on port 3001. No fixed LAN IP is required. For a separate backend or HTTPS deployment, set `NEXT_PUBLIC_SOCKET_URL` in `.env.local` before starting/building Next.js (see `.env.example`). An HTTPS frontend needs an HTTPS Socket.IO endpoint.
 
-To add more allowed origins, modify the CORS configuration in `socket-server.ts`:
+By default, the backend accepts frontend origins on port 3000 from localhost and private IPv4 addresses. Set `FRONTEND_PORT` for another frontend port, or `CORS_ORIGINS` to a comma-separated list of exact allowed origins for deployment. The backend reads these settings from its process environment, for example:
 
-```typescript
-const io = new Server(httpServer, {
-  cors: {
-    origin: ["http://localhost:3000", "http://your-ip:3000"],
-    methods: ["GET", "POST"],
-  },
-});
+```bash
+CORS_ORIGINS=https://game.example.com PORT=3001 npm run server
 ```
+
+Player sessions use a server-issued token stored in the tab's `sessionStorage`. Refreshing or reconnecting restores the player's ID, balance and room. Separate tabs can be used as separate players. After a 10-second disconnect grace period, the host role and active turn move to a connected player. Disconnected players remain in game history and can reconnect. All game/session data is still held in server memory and is lost when the backend restarts.
+
+At least two connected players are required to start; lobbies allow up to eight players. New players cannot join after the game starts. The host can remove players before starting. Use the leave button to exit a lobby/game and create another game. Leaving a started game is final for that session; the player remains in transaction history.
+
+### Integration Tests
+
+```bash
+npm test
+```
+
+The tests compile the Socket.IO server and start an isolated instance on an available port. They exercise lobbies, permissions, money validation, history, reconnection, disconnect recovery and room removal.
 
 ### Game Settings
 
@@ -147,13 +152,17 @@ Default game settings can be modified in the lobby before starting:
 - **Turn Order**: Custom sequence of player turns
 - **Quick Buttons**: Three preset amounts for fast transfers
 
+## ☁️ Production Deployment
+
+See [DEPLOYMENT.md](DEPLOYMENT.md). This repository needs both the Next.js frontend and the standalone Socket.IO backend. A Vercel redeploy alone does not run `npm run server`. The included `render.yaml` defines a Free backend service; set its actual HTTPS URL as Vercel's `NEXT_PUBLIC_SOCKET_URL` before rebuilding.
+
 ## 🌐 Network Play
 
 The application supports local network play:
 1. **Find your local IP address**:
    - macOS/Linux: `ifconfig | grep inet`
    - Windows: `ipconfig`
-2. **Update CORS settings** in `socket-server.ts` with your IP
+2. **Start both servers**; the default connection and CORS settings support private local-network IPv4 addresses
 3. **Share the network URL** `http://[your-ip]:3000` with other players
 
 ## 🤝 Contributing
@@ -177,12 +186,12 @@ This project is open source and available under the [MIT License](LICENSE).
    - Check that port 3001 is not blocked by firewall
 
 2. **Players can't join lobby**
-   - Verify the lobby code is correct
+   - Verify the lobby code is correct and the game has not already started
    - Check network connectivity
    - Ensure CORS settings include the client's IP
 
 3. **Game state not syncing**
-   - Refresh the page to reconnect to the server
+   - Refresh the page in the same tab to restore your session; wait for reconnection if the network dropped
    - Check browser console for Socket.IO errors
 
 ### Port Configuration
@@ -192,8 +201,9 @@ This project is open source and available under the [MIT License](LICENSE).
 
 To change ports, update:
 - `package.json` scripts for Next.js port
-- `socket-server.ts` for backend port
-- `lib/socket.ts` for Socket.IO client connection
+- `PORT` environment variable for the backend port
+- `NEXT_PUBLIC_SOCKET_URL` for the browser connection when the backend is not on port 3001
+- `FRONTEND_PORT` or `CORS_ORIGINS` for backend origin validation
 
 ---
 

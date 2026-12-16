@@ -22,7 +22,7 @@ export default function GameControls({
   const [targetId, setTargetId] = useState("");
   const socket = getSocket();
 
-  const isMyTurn = currentPlayerId === myPlayerId;
+  const isMyTurn = !!myPlayerId && currentPlayerId === myPlayerId;
 
   // Hızlı miktar ekleme
   const addQuickAmount = (quickAmount: number) => {

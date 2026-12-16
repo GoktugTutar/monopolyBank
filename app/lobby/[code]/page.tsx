@@ -2,73 +2,54 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { getSocket } from "../../../lib/socket";
 import Lobby from "../../../components/Lobby";
-
-interface Player {
-  id: string;
-  name: string;
-}
-
-interface GameSettings {
-  initialBalance: number;
-  firstPlayer: string;
-  turnOrder: string[];
-  quickButtons: [number, number, number];
-}
-
-interface LobbyType {
-  code: string;
-  hostId: string;
-  players: Player[];
-  gameSettings: GameSettings;
-}
+import LobbyClient from "../../../components/LobbyClient";
+import { useSocket } from "../../../lib/useSocket";
+import type { GameState, LobbyState, RoomError } from "../../../lib/types";
 
 export default function LobbyPage() {
-  const { code } = useParams(); // URL’den kodu al
+  const params = useParams();
+  const code = String(params.code || "").trim().toUpperCase();
   const router = useRouter();
-  const socket = getSocket();
-
-  const [lobby, setLobby] = useState<LobbyType | null>(null);
-  const [gameStarted, setGameStarted] = useState(false);
+  const { socket, playerId, connected, connectionError } = useSocket();
+  const [lobby, setLobby] = useState<LobbyState | null>(null);
+  const [error, setError] = useState("");
+  const [needsJoin, setNeedsJoin] = useState(false);
 
   useEffect(() => {
-    // Lobby güncellemelerini dinle
-    socket.on("lobby-updated", (updatedLobby: LobbyType) => {
-      setLobby(updatedLobby);
-    });
-
-    // Oyun başladığında game screen’e yönlendir
-    socket.on("game-updated", (game) => {
-      setGameStarted(true);
-      router.push(`/game/${game.code}`);
-    });
-
-    return () => {
-      socket.off("lobby-updated");
-      socket.off("game-updated");
+    const onLobby = (updated: LobbyState) => {
+      if (updated.code !== code) return;
+      setError("");
+      setNeedsJoin(false);
+      setLobby(updated);
+      if (updated.started) router.replace(`/game/${code}`);
     };
-  }, [socket, router]);
+    const onGame = (game: GameState) => { if (game.code === code) router.replace(`/game/${code}`); };
+    const onRoomError = (failure: RoomError) => {
+      if (failure.code !== code) return;
+      setError(failure.message);
+      setNeedsJoin(failure.reason === "NOT_MEMBER");
+    };
+    const onError = (message: string) => setError(message);
+    const onKick = () => { setLobby(null); setNeedsJoin(true); setError("Lobiden çıkarıldınız."); };
+    socket.on("lobby-updated", onLobby);
+    socket.on("game-updated", onGame);
+    socket.on("room-error", onRoomError);
+    socket.on("error-message", onError);
+    socket.on("kicked", onKick);
+    if (connected && playerId) socket.emit("get-lobby-state", { code });
+    return () => {
+      socket.off("lobby-updated", onLobby);
+      socket.off("game-updated", onGame);
+      socket.off("room-error", onRoomError);
+      socket.off("error-message", onError);
+      socket.off("kicked", onKick);
+    };
+  }, [socket, code, router, connected, playerId]);
 
-  if (!lobby) {
-    return (
-      <main className="flex items-center justify-center h-screen">
-        <p>🔄 Lobby yükleniyor ({code})...</p>
-      </main>
-    );
-  }
-
-  if (gameStarted) {
-    return (
-      <main className="flex items-center justify-center h-screen">
-        <p>🎮 Oyun başlatılıyor...</p>
-      </main>
-    );
-  }
-
-  return (
-    <main className="flex items-center justify-center h-screen">
-      <Lobby lobby={lobby} />
-    </main>
-  );
+  return <main className="flex flex-col items-center justify-center min-h-screen bg-gradient-to-br from-blue-400 via-purple-500 to-indigo-600 p-4">
+    {(error || connectionError || !connected) && <p role="status" className="bg-white text-red-600 rounded p-3 mb-4">{error || connectionError || "Sunucuya bağlanılıyor..."}</p>}
+    {needsJoin ? <LobbyClient initialCode={code} /> : lobby ? <Lobby lobby={lobby} /> : !error && <p className="text-white">Lobi yükleniyor ({code})...</p>}
+    {error && !needsJoin && !lobby && <a href="/" className="bg-white rounded p-3">Ana sayfaya dön</a>}
+  </main>;
 }

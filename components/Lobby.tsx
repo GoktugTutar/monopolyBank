@@ -2,46 +2,32 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getSocket } from "../lib/socket";
+import { useSocket } from "../lib/useSocket";
 
-interface Player {
-  id: string;
-  name: string;
-}
+import type { GameSettings, LobbyState } from "../lib/types";
 
-interface GameSettings {
-  initialBalance: number;
-  firstPlayer: string;
-  turnOrder: string[];
-  quickButtons: [number, number, number];
-}
-
-interface LobbyProps {
-  lobby: {
-    code: string;
-    hostId: string;
-    players: Player[];
-    gameSettings: GameSettings;
-  };
-}
+interface LobbyProps { lobby: LobbyState; }
 
 export default function Lobby({ lobby }: LobbyProps) {
-  const socket = getSocket();
+  const { socket, playerId, connected } = useSocket();
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"players" | "settings">("players");
   const [gameSettings, setGameSettings] = useState<GameSettings>(lobby.gameSettings);
 
-  const isHost = socket.id === lobby.hostId;
+  const isHost = playerId === lobby.hostId;
 
   const handleStartGame = () => {
+    if (!connected) return;
     socket.emit("start-game", { code: lobby.code });
   };
 
   const handleKickPlayer = (playerId: string) => {
+    if (!connected) return;
     socket.emit("kick-player", { code: lobby.code, playerId });
   };
 
   const handleUpdateSettings = () => {
+    if (!connected) return;
     socket.emit("update-game-settings", { 
       code: lobby.code, 
       gameSettings 
@@ -66,17 +52,6 @@ export default function Lobby({ lobby }: LobbyProps) {
     const player = lobby.players.find(p => p.id === id);
     return player ? player.name : "Unknown Player";
   };
-
-  useEffect(() => {
-    socket.on("game-updated", (game) => {
-      // Oyun başladığında otomatik game ekranına yönlendir
-      router.push(`/game/${game.code}`);
-    });
-
-    return () => {
-      socket.off("game-updated");
-    };
-  }, [socket, router]);
 
   useEffect(() => {
     setGameSettings(lobby.gameSettings);
@@ -165,7 +140,7 @@ export default function Lobby({ lobby }: LobbyProps) {
                       {index + 1}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-lg md:text-xl font-semibold text-gray-800 truncate">{player.name}</div>
+                      <div className="text-lg md:text-xl font-semibold text-gray-800 truncate">{player.name}{!player.connected && <span className="ml-2 text-sm text-gray-500">(Bağlantı kesildi)</span>}</div>
                       {player.id === lobby.hostId && (
                         <div className="flex items-center mt-1">
                           <span className="bg-gradient-to-r from-yellow-400 to-orange-500 text-white px-2 md:px-3 py-1 rounded-full text-xs md:text-sm font-semibold">
@@ -178,6 +153,7 @@ export default function Lobby({ lobby }: LobbyProps) {
                   {isHost && player.id !== lobby.hostId && (
                     <button
                       onClick={() => handleKickPlayer(player.id)}
+                      disabled={!connected}
                       className="bg-gradient-to-r from-red-500 to-pink-500 hover:from-red-600 hover:to-pink-600 text-white px-4 md:px-6 py-2 md:py-3 rounded-full font-semibold shadow-lg transform hover:-translate-y-1 transition-all duration-300 text-sm md:text-base w-full md:w-auto flex-shrink-0"
                     >
                       Kick
@@ -281,6 +257,7 @@ export default function Lobby({ lobby }: LobbyProps) {
 
             <button
               onClick={handleUpdateSettings}
+              disabled={!connected}
               className="w-full bg-gradient-to-r from-green-500 to-blue-500 hover:from-green-600 hover:to-blue-600 text-white font-bold py-4 px-8 rounded-full shadow-lg transform hover:-translate-y-1 transition duration-300 ease-in-out text-xl"
             >
               💾 Save Settings
@@ -294,12 +271,20 @@ export default function Lobby({ lobby }: LobbyProps) {
         <div className="text-center mt-6 md:mt-8">
           <button
             onClick={handleStartGame}
+            disabled={!connected || lobby.players.filter(player => player.connected).length < 2}
             className="w-full max-w-md bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white font-bold py-4 md:py-6 px-8 md:px-12 rounded-full shadow-2xl transform hover:-translate-y-2 transition duration-300 ease-in-out text-lg md:text-2xl"
           >
             🚀 START GAME
           </button>
         </div>
       )}
+      <div className="text-center mt-4">
+        <button disabled={!connected} className="text-gray-600 underline" onClick={() => {
+          socket.emit("leave-lobby", { code: lobby.code }, (result: { ok: boolean }) => {
+            if (result.ok) router.replace("/");
+          });
+        }}>Lobiden ayrıl</button>
+      </div>
     </div>
   );
 }

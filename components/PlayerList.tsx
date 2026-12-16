@@ -3,6 +3,7 @@
 interface Player {
   id: string;
   name: string;
+  connected?: boolean;
 }
 
 interface PlayerListProps {
@@ -69,7 +70,7 @@ export default function PlayerList({ players, balances, currentTurn }: PlayerLis
                       <span className={`text-sm font-semibold ${
                         currentTurn === player.id ? "text-orange-800" : "text-gray-800"
                       }`}>
-                        {player.name}
+                        {player.name}{player.connected === false && <span className="text-xs text-gray-500"> (Çevrimdışı)</span>}
                       </span>
                     </div>
                   </div>

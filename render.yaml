@@ -1,0 +1,17 @@
+# Standalone Socket.IO backend. The Next.js frontend remains on Vercel.
+services:
+  - type: web
+    name: monopoly-bank-socket
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --include=dev && npm run build:server
+    startCommand: npm run start:server
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: CORS_ORIGINS
+        value: https://monopoly-bank-ruby.vercel.app

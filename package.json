@@ -4,10 +4,13 @@
   "private": true,
   "scripts": {
     "dev": "next dev -H 0.0.0.0",
-    "build": "next build",
+    "build": "node scripts/check-production-config.cjs && next build",
     "start": "next start",
     "lint": "next lint",
-    "server": "tsc -p tsconfig.server.json && node dist/socket-server.js"
+    "server": "tsc -p tsconfig.server.json && node dist/socket-server.js",
+    "test": "tsc -p tsconfig.server.json && node --test tests/*.test.cjs",
+    "build:server": "tsc -p tsconfig.server.json",
+    "start:server": "node dist/socket-server.js"
   },
   "dependencies": {
     "@tailwindcss/postcss": "^4.1.13",

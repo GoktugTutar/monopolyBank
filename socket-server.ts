@@ -1,357 +1,337 @@
 import express from "express";
 import { createServer } from "http";
-import { Server } from "socket.io";
+import { randomBytes, randomInt, randomUUID } from "crypto";
+import { Server, Socket } from "socket.io";
+import type { GameSettings, GameState, LobbyState, Transaction } from "./lib/types";
 
 const app = express();
+app.get("/health", (_request, response) => {
+  response.set("Cache-Control", "no-store").json({ status: "ok" });
+});
 const httpServer = createServer(app);
-
+const configuredOrigins = process.env.CORS_ORIGINS?.split(",").map(value => value.trim());
+function allowedOrigin(origin?: string) {
+  if (!origin) return true;
+  if (configuredOrigins) return configuredOrigins.includes(origin);
+  try {
+    const url = new URL(origin);
+    const host = url.hostname;
+    const local = host === "localhost" || host === "127.0.0.1" || host === "[::1]" ||
+      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) || /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(host);
+    return local && ["http:", "https:"].includes(url.protocol) && url.port === (process.env.FRONTEND_PORT || "3000");
+  } catch { return false; }
+}
 const io = new Server(httpServer, {
-  cors: {
-    origin: ["http://localhost:3000", "http://192.168.1.9:3000"], // Next.js frontend
-    methods: ["GET", "POST"],
-  },
+  cors: { origin: (origin, callback) => callback(null, allowedOrigin(origin)), methods: ["GET", "POST"] },
+  allowRequest: (request, callback) => callback(null, allowedOrigin(request.headers.origin)),
 });
 
-// --- Types ---
-interface Player {
-  id: string;
-  name: string;
+type Session = { token: string; playerId: string; socketId?: string; code?: string };
+const sessions = new Map<string, Session>();
+const lobbies = new Map<string, LobbyState>();
+const games = new Map<string, GameState>();
+const disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const graceMs = Number(process.env.DISCONNECT_GRACE_MS || 10000);
+const MAX_MONEY = 1_000_000_000;
+class RoomFailure extends Error {
+  constructor(message: string, public reason = "INVALID_REQUEST") { super(message); }
 }
-
-interface GameSettings {
-  initialBalance: number;
-  firstPlayer: string; // Player ID
-  turnOrder: string[]; // Player IDs in order
-  quickButtons: [number, number, number]; // 3 quick transfer amounts
+function requireCondition(condition: unknown, message: string, reason?: string): asserts condition {
+  if (!condition) throw new RoomFailure(message, reason);
 }
-
-interface Lobby {
-  code: string;
-  hostId: string;
-  players: Player[];
-  gameSettings: GameSettings;
+function object(value: unknown): Record<string, unknown> {
+  requireCondition(value && typeof value === "object" && !Array.isArray(value), "Invalid request.");
+  return value as Record<string, unknown>;
 }
-
-interface GameState {
-  currentTurn: string;
-  balances: Record<string, number>;
-  history: { id: string; action: string; details: any }[];
-  gameSettings: GameSettings;
+function codeOf(value: unknown) {
+  requireCondition(typeof value === "string", "Invalid lobby code.");
+  const code = value.trim().toUpperCase();
+  requireCondition(/^[A-Z0-9]{6}$/.test(code), "Invalid lobby code.");
+  return code;
 }
-
-// --- In-memory store ---
-const lobbies: Record<string, Lobby> = {};
-const games: Record<string, GameState> = {};
-
-// Simple random lobby code generator
-function generateLobbyCode() {
-  return Math.random().toString(36).substring(2, 8).toUpperCase();
+function nameOf(value: unknown) {
+  requireCondition(typeof value === "string" && value.trim().length > 0 && value.trim().length <= 40, "Enter a name between 1 and 40 characters.");
+  return value.trim();
 }
-
-// --- Socket.IO connection ---
-io.on("connection", (socket) => {
-  console.log("🔌 New connection:", socket.id);
-
-  // ✅ Create lobby
-  socket.on("create-lobby", (playerName: string) => {
-    const code = generateLobbyCode();
-    const newLobby: Lobby = {
-      code,
-      hostId: socket.id,
-      players: [{ id: socket.id, name: playerName }],
-      gameSettings: {
-        initialBalance: 1500,
-        firstPlayer: socket.id,
-        turnOrder: [socket.id],
-        quickButtons: [50, 100, 200],
-      },
-    };
-    lobbies[code] = newLobby;
-
-    socket.join(code);
-    console.log(`🎉 New lobby created: ${code} (host: ${playerName})`);
-
-    io.to(code).emit("lobby-updated", newLobby);
-  });
-
-  // ✅ Join lobby
-  socket.on("join-lobby", ({ code, name }) => {
-    const lobby = lobbies[code];
-    if (!lobby) {
-      socket.emit("error-message", "Lobby not found!");
-      return;
-    }
-
-    lobby.players.push({ id: socket.id, name });
-    socket.join(code);
-
-    // Adding new player to turn order
-    lobby.gameSettings.turnOrder.push(socket.id);
-
-    console.log(`👤 ${name} joined lobby (${code})`);
-    io.to(code).emit("lobby-updated", lobby);
-  });
-
-  // ✅ Update game settings (host only)
-  socket.on("update-game-settings", ({ code, gameSettings }) => {
-    const lobby = lobbies[code];
-    if (!lobby || lobby.hostId !== socket.id) return;
-
-    lobby.gameSettings = { ...lobby.gameSettings, ...gameSettings };
-    io.to(code).emit("lobby-updated", lobby);
-  });
-
-  // ✅ Kick player (host only)
-  socket.on("kick-player", ({ code, playerId }) => {
-    const lobby = lobbies[code];
-    if (!lobby || lobby.hostId !== socket.id) return;
-
-    const playerIndex = lobby.players.findIndex((p) => p.id === playerId);
-    if (playerIndex !== -1) {
-      lobby.players.splice(playerIndex, 1);
-      
-      // Remove from turn order as well
-      const turnIndex = lobby.gameSettings.turnOrder.indexOf(playerId);
-      if (turnIndex !== -1) {
-        lobby.gameSettings.turnOrder.splice(turnIndex, 1);
-      }
-
-      // If kicked player was first player, set new first player
-      if (lobby.gameSettings.firstPlayer === playerId && lobby.players.length > 0) {
-        lobby.gameSettings.firstPlayer = lobby.players[0].id;
-      }
-
-      io.to(code).emit("lobby-updated", lobby);
-      io.to(playerId).emit("error-message", "You have been kicked from the game!");
-    }
-  });
-
-  // ✅ Request current lobby state
-  socket.on("get-lobby-state", ({ code }) => {
-    const lobby = lobbies[code];
-    console.log("📤 Lobby state requested:", code, lobby);
-    if (lobby) {
-      socket.emit("lobby-updated", lobby);
-    }
-  });
-
-  // ✅ Start game (host only)
-  socket.on("start-game", ({ code }) => {
-    const lobby = lobbies[code];
-    if (!lobby || lobby.hostId !== socket.id) return;
-
-    const balances: Record<string, number> = {};
-    lobby.players.forEach((p) => {
-      balances[p.id] = lobby.gameSettings.initialBalance;
-    });
-
-    games[code] = {
-      currentTurn: lobby.gameSettings.firstPlayer,
-      balances,
-      history: [],
-      gameSettings: lobby.gameSettings,
-    };
-
-    console.log("🎮 Game started:", code, games[code]);
-
-    io.to(code).emit("game-updated", {
-      ...games[code],
-      code, // ✅ code field added
-    });
-  });
-
-  // ✅ Request current game state
-  socket.on("get-game-state", ({ code }) => {
-    const game = games[code];
-    console.log("📤 Game state requested:", code, game);
-    if (game) {
-      socket.emit("game-updated", { ...game, code });
-      socket.emit("transaction-history", game.history);
-    }
-  });
-
-  // ✅ Money transfer
-  socket.on("transfer-money", ({ code, from, to, amount }) => {
-    const game = games[code];
-    if (!game) return;
-    if (game.currentTurn !== from) {
-      socket.emit("error-message", "It's not your turn!");
-      return;
-    }
-
-    if (game.balances[from] >= amount) {
-      game.balances[from] -= amount;
-      game.balances[to] += amount;
-
-      const action = {
-        id: Date.now().toString(),
-        action: "transfer",
-        details: { from, to, amount },
-      };
-      game.history.push(action);
-
-      io.to(code).emit("game-updated", { ...game, code });
-      io.to(code).emit("transaction-history", game.history);
-    } else {
-      socket.emit("error-message", "Insufficient balance!");
-    }
-  });
-
-  // ✅ Bank operations
-  socket.on("bank-action", ({ code, playerId, amount, action }) => {
-    const game = games[code];
-    if (!game) return;
-    if (game.currentTurn !== playerId) {
-      socket.emit("error-message", "It's not your turn!");
-      return;
-    }
-
-    if (action === "add") {
-      game.balances[playerId] += amount;
-    } else if (action === "remove") {
-      game.balances[playerId] -= amount;
-    }
-
-    const log = {
-      id: Date.now().toString(),
-      action: "bank-" + action,
-      details: { playerId, amount },
-    };
-    game.history.push(log);
-
-    io.to(code).emit("game-updated", { ...game, code });
+function validMoney(value: unknown, allowZero = false): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= (allowZero ? 0 : 1) && value <= MAX_MONEY;
+}
+function generateCode() {
+  let code: string;
+  do { code = Array.from({ length: 6 }, () => "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"[randomInt(36)]).join(""); }
+  while (lobbies.has(code));
+  return code;
+}
+function publish(code: string) {
+  const lobby = lobbies.get(code);
+  if (lobby) io.to(code).emit("lobby-updated", lobby);
+  const game = games.get(code);
+  if (game) {
+    io.to(code).emit("game-updated", game);
     io.to(code).emit("transaction-history", game.history);
+  }
+}
+function sendState(socket: Socket, code: string) {
+  socket.emit("lobby-updated", lobbies.get(code));
+  const game = games.get(code);
+  if (game) {
+    socket.emit("game-updated", game);
+    socket.emit("transaction-history", game.history);
+  }
+}
+function nextConnected(lobby: LobbyState, current: string) {
+  const order = lobby.gameSettings.turnOrder;
+  const index = order.indexOf(current);
+  for (let step = 1; step <= order.length; step++) {
+    const id = order[(index + step) % order.length];
+    if (lobby.players.some(player => player.id === id && player.connected)) return id;
+  }
+  return "";
+}
+function recoverDisconnected(lobby: LobbyState, playerId: string) {
+  if (!lobby.players.some(player => player.id === playerId && !player.connected)) return;
+  if (lobby.hostId === playerId) lobby.hostId = lobby.players.find(player => player.connected)?.id || playerId;
+  const game = games.get(lobby.code);
+  if (game?.currentTurn === playerId) game.currentTurn = nextConnected(lobby, playerId);
+  publish(lobby.code);
+}
+function settingsOf(value: unknown, lobby: LobbyState): GameSettings {
+  const input = object(value);
+  const settings = { ...lobby.gameSettings, ...input };
+  const ids = lobby.players.map(player => player.id);
+  requireCondition(validMoney(settings.initialBalance, true), "Invalid initial balance.");
+  requireCondition(Array.isArray(settings.turnOrder) && settings.turnOrder.length === ids.length &&
+    new Set(settings.turnOrder).size === ids.length && settings.turnOrder.every(id => ids.includes(id)), "Invalid turn order.");
+  requireCondition(typeof settings.firstPlayer === "string" && ids.includes(settings.firstPlayer), "Invalid first player.");
+  requireCondition(Array.isArray(settings.quickButtons) && settings.quickButtons.length === 3 && settings.quickButtons.every(value => validMoney(value)), "Invalid quick amounts.");
+  return { initialBalance: settings.initialBalance, firstPlayer: settings.firstPlayer, turnOrder: [...settings.turnOrder], quickButtons: [...settings.quickButtons] as [number, number, number] };
+}
+
+io.use((socket, next) => {
+  const supplied = socket.handshake.auth.sessionToken;
+  let session = typeof supplied === "string" ? sessions.get(supplied) : undefined;
+  if (!session) {
+    session = { token: randomBytes(32).toString("hex"), playerId: randomUUID() };
+    sessions.set(session.token, session);
+  }
+  socket.data.session = session;
+  next();
+});
+
+io.on("connection", socket => {
+  const session: Session = socket.data.session;
+  const previous = session.socketId && io.sockets.sockets.get(session.socketId);
+  session.socketId = socket.id;
+  if (previous) previous.disconnect(true);
+  const timer = disconnectTimers.get(session.playerId);
+  if (timer) clearTimeout(timer);
+  disconnectTimers.delete(session.playerId);
+  socket.emit("session", { sessionToken: session.token, playerId: session.playerId });
+  if (session.code) {
+    const lobby = lobbies.get(session.code);
+    const player = lobby?.players.find(player => player.id === session.playerId);
+    if (lobby && player) {
+      player.connected = true;
+      socket.join(lobby.code);
+      if (!disconnectTimers.has(lobby.hostId) && !lobby.players.some(player => player.id === lobby.hostId && player.connected)) lobby.hostId = player.id;
+      const game = games.get(lobby.code);
+      if (game && !game.currentTurn) game.currentTurn = player.id;
+      publish(lobby.code);
+    } else session.code = undefined;
+  }
+
+  function member(payload: Record<string, unknown>, hostOnly = false) {
+    const code = codeOf(payload.code);
+    const lobby = lobbies.get(code);
+    requireCondition(lobby, "Lobby not found!", "NOT_FOUND");
+    requireCondition(session.code === code && lobby.players.some(player => player.id === session.playerId), "Enter your name to join this lobby.", "NOT_MEMBER");
+    requireCondition(!hostOnly || lobby.hostId === session.playerId, "Only host can do this!", "FORBIDDEN");
+    return lobby;
+  }
+  function currentGame(payload: Record<string, unknown>, ownId?: unknown) {
+    const lobby = member(payload);
+    const game = games.get(lobby.code);
+    requireCondition(game, "Game has not started.");
+    requireCondition(ownId === undefined || ownId === session.playerId, "You cannot act for another player!", "FORBIDDEN");
+    requireCondition(game.currentTurn === session.playerId, "It's not your turn!", "FORBIDDEN");
+    return { lobby, game };
+  }
+  function handle(event: string, action: (payload: unknown) => void) {
+    socket.on(event, (payload: unknown, acknowledge?: (result: { ok: boolean; error?: string }) => void) => {
+      try {
+        requireCondition(session.socketId === socket.id, "Session replaced.");
+        action(payload);
+        if (typeof acknowledge === "function") acknowledge({ ok: true });
+      } catch (error) {
+        const failure = error instanceof RoomFailure ? error : new RoomFailure("Invalid request.");
+        if (event === "get-lobby-state" || event === "get-game-state") {
+          const code = payload && typeof payload === "object" ? (payload as Record<string, unknown>).code : "";
+          socket.emit("room-error", { code, message: failure.message, reason: failure.reason });
+        } else socket.emit("error-message", failure.message);
+        if (typeof acknowledge === "function") acknowledge({ ok: false, error: failure.message });
+      }
+    });
+  }
+
+  handle("create-lobby", payload => {
+    if (session.code && lobbies.has(session.code)) { sendState(socket, session.code); return; }
+    const name = nameOf(payload);
+    const code = generateCode();
+    const id = session.playerId;
+    lobbies.set(code, { code, hostId: id, players: [{ id, name, connected: true }], started: false,
+      gameSettings: { initialBalance: 1500, firstPlayer: id, turnOrder: [id], quickButtons: [50, 100, 200] } });
+    session.code = code;
+    socket.join(code);
+    publish(code);
   });
-
-  // ✅ End turn
-  socket.on("end-turn", ({ code }) => {
-    const lobby = lobbies[code];
-    const game = games[code];
-    if (!lobby || !game) return;
-
-    const turnOrder = game.gameSettings.turnOrder;
-    const currentIndex = turnOrder.indexOf(game.currentTurn);
-    const nextIndex = (currentIndex + 1) % turnOrder.length;
-
-    game.currentTurn = turnOrder[nextIndex];
-
-    io.to(code).emit("game-updated", { ...game, code });
+  handle("join-lobby", payload => {
+    const input = object(payload);
+    const code = codeOf(input.code);
+    const name = nameOf(input.name);
+    const lobby = lobbies.get(code);
+    requireCondition(lobby, "Lobby not found!", "NOT_FOUND");
+    requireCondition(!session.code || session.code === code, "You are already in another lobby.");
+    if (session.code === code && lobby.players.some(player => player.id === session.playerId)) { sendState(socket, code); return; }
+    requireCondition(!lobby.started, "Game has already started. New players cannot join.");
+    requireCondition(lobby.players.length < 8, "Lobby is full (8 players).");
+    lobby.players.push({ id: session.playerId, name, connected: true });
+    lobby.gameSettings.turnOrder.push(session.playerId);
+    session.code = code;
+    socket.join(code);
+    publish(code);
   });
-
-  // ✅ Undo Transaction (host only)
-  socket.on("undo-transaction", ({ code }) => {
-    const lobby = lobbies[code];
-    const game = games[code];
-    if (!lobby || !game) return;
-
-    if (lobby.hostId !== socket.id) {
-      socket.emit("error-message", "Only host can undo!");
-      return;
+  handle("leave-lobby", payload => {
+    const lobby = member(object(payload));
+    const timer = disconnectTimers.get(session.playerId);
+    if (timer) clearTimeout(timer);
+    disconnectTimers.delete(session.playerId);
+    session.code = undefined;
+    socket.leave(lobby.code);
+    const player = lobby.players.find(player => player.id === session.playerId)!;
+    player.connected = false;
+    recoverDisconnected(lobby, player.id);
+    if (!lobby.started) {
+      lobby.players = lobby.players.filter(player => player.id !== session.playerId);
+      lobby.gameSettings.turnOrder = lobby.gameSettings.turnOrder.filter(id => id !== session.playerId);
+      if (lobby.gameSettings.firstPlayer === session.playerId) lobby.gameSettings.firstPlayer = lobby.hostId;
+      if (!lobby.players.length) { lobbies.delete(lobby.code); return; }
+      if (!lobby.players.some(player => player.id === lobby.hostId)) lobby.hostId = lobby.players[0].id;
+      if (!lobby.players.some(player => player.id === lobby.gameSettings.firstPlayer)) lobby.gameSettings.firstPlayer = lobby.hostId;
     }
-
-    const lastAction = game.history.pop();
-    if (!lastAction) {
-      socket.emit("error-message", "No transaction to undo!");
-      return;
-    }
-
-    if (lastAction.action === "transfer") {
-      const { from, to, amount } = lastAction.details;
-      game.balances[from] += amount;
-      game.balances[to] -= amount;
-    }
-    if (lastAction.action === "bank-add") {
-      const { playerId, amount } = lastAction.details;
-      game.balances[playerId] -= amount;
-    }
-    if (lastAction.action === "bank-remove") {
-      const { playerId, amount } = lastAction.details;
-      game.balances[playerId] += amount;
-    }
-
-    console.log("↩️ Undo completed:", lastAction);
-
-    io.to(code).emit("game-updated", { ...game, code });
-    io.to(code).emit("transaction-history", game.history);
+    publish(lobby.code);
   });
-
-  // ✅ Specific Transaction Undo (host only)
-  socket.on("undo-specific-transaction", ({ code, transactionId }) => {
-    console.log("🔄 Specific undo request received:", { code, transactionId, socketId: socket.id });
-    
-    const lobby = lobbies[code];
-    const game = games[code];
-    if (!lobby || !game) {
-      console.log("❌ Lobby or game not found:", { lobby: !!lobby, game: !!game });
-      return;
-    }
-
-    if (lobby.hostId !== socket.id) {
-      console.log("❌ Only host can undo:", { hostId: lobby.hostId, socketId: socket.id });
-      socket.emit("error-message", "Only host can undo!");
-      return;
-    }
-
-    // Find transaction
-    const transactionIndex = game.history.findIndex(tx => tx.id === transactionId);
-    if (transactionIndex === -1) {
-      console.log("❌ Transaction not found:", { transactionId, availableIds: game.history.map(tx => tx.id) });
-      socket.emit("error-message", "Transaction not found!");
-      return;
-    }
-
-    const transaction = game.history[transactionIndex];
-    console.log("✅ Transaction found:", transaction);
-
-    // Reverse the transaction
+  handle("restore-session", () => { if (session.code) sendState(socket, session.code); });
+  handle("get-lobby-state", payload => { const lobby = member(object(payload)); sendState(socket, lobby.code); });
+  handle("get-game-state", payload => {
+    const lobby = member(object(payload));
+    requireCondition(games.has(lobby.code), "Game has not started.", "NOT_STARTED");
+    sendState(socket, lobby.code);
+  });
+  handle("update-game-settings", payload => {
+    const input = object(payload), lobby = member(input, true);
+    requireCondition(!lobby.started, "Settings cannot change after the game starts.");
+    lobby.gameSettings = settingsOf(input.gameSettings, lobby);
+    publish(lobby.code);
+  });
+  handle("start-game", payload => {
+    const lobby = member(object(payload), true);
+    requireCondition(!lobby.started, "Game has already started.");
+    requireCondition(lobby.players.filter(player => player.connected).length >= 2, "At least two connected players are required.");
+    requireCondition(lobby.players.every(player => player.connected), "Wait for disconnected players to reconnect or remove them.");
+    const settings = settingsOf(lobby.gameSettings, lobby);
+    lobby.started = true;
+    games.set(lobby.code, { code: lobby.code, currentTurn: settings.firstPlayer,
+      balances: Object.fromEntries(lobby.players.map(player => [player.id, settings.initialBalance])), history: [], gameSettings: settings });
+    publish(lobby.code);
+  });
+  handle("transfer-money", payload => {
+    const input = object(payload), { lobby, game } = currentGame(input, input.from);
+    requireCondition(input.from === session.playerId, "Invalid sender.");
+    requireCondition(typeof input.to === "string" && input.to !== session.playerId && lobby.players.some(player => player.id === input.to), "Invalid target player.");
+    requireCondition(validMoney(input.amount), "Amount must be a positive whole number.");
+    requireCondition(game.balances[session.playerId] >= input.amount, "Insufficient balance!");
+    requireCondition(game.balances[input.to] + input.amount <= MAX_MONEY, "Balance limit exceeded.");
+    game.balances[session.playerId] -= input.amount;
+    game.balances[input.to] += input.amount;
+    game.history.push({ id: randomUUID(), action: "transfer", details: { from: session.playerId, to: input.to, amount: input.amount } });
+    publish(lobby.code);
+  });
+  handle("bank-action", payload => {
+    const input = object(payload), { lobby, game } = currentGame(input, input.playerId);
+    requireCondition(input.playerId === session.playerId, "Invalid player.");
+    requireCondition(validMoney(input.amount), "Amount must be a positive whole number.");
+    requireCondition(input.action === "add" || input.action === "remove", "Invalid bank action.");
+    const balance = game.balances[session.playerId] + (input.action === "add" ? input.amount : -input.amount);
+    requireCondition(validMoney(balance, true), balance < 0 ? "Insufficient balance!" : "Balance limit exceeded.");
+    game.balances[session.playerId] = balance;
+    game.history.push({ id: randomUUID(), action: input.action === "add" ? "bank-add" : "bank-remove", details: { playerId: session.playerId, amount: input.amount } });
+    publish(lobby.code);
+  });
+  handle("end-turn", payload => {
+    const { lobby, game } = currentGame(object(payload));
+    game.currentTurn = nextConnected(lobby, game.currentTurn);
+    publish(lobby.code);
+  });
+  function undo(payload: unknown, specific: boolean) {
+    const input = object(payload), lobby = member(input, true), game = games.get(lobby.code);
+    requireCondition(game, "Game has not started.");
+    const index = specific ? game.history.findIndex(transaction => transaction.id === input.transactionId) : game.history.length - 1;
+    requireCondition(index >= 0, "Transaction not found!");
+    const transaction: Transaction = game.history[index];
+    const balances = { ...game.balances };
     if (transaction.action === "transfer") {
-      const { from, to, amount } = transaction.details;
-      game.balances[from] += amount;
-      game.balances[to] -= amount;
-      console.log("🔄 Transfer reversed:", { from, to, amount });
+      balances[transaction.details.from] += transaction.details.amount;
+      balances[transaction.details.to] -= transaction.details.amount;
+    } else {
+      balances[transaction.details.playerId] += transaction.action === "bank-add" ? -transaction.details.amount : transaction.details.amount;
     }
-    if (transaction.action === "bank-add") {
-      const { playerId, amount } = transaction.details;
-      game.balances[playerId] -= amount;
-      console.log("🔄 Bank-add reversed:", { playerId, amount });
+    requireCondition(Object.values(balances).every(balance => validMoney(balance, true)), "Undo would create an invalid balance. Undo newer transactions first.");
+    game.balances = balances;
+    game.history.splice(index, 1);
+    publish(lobby.code);
+  }
+  handle("undo-transaction", payload => undo(payload, false));
+  handle("undo-specific-transaction", payload => undo(payload, true));
+  handle("kick-player", payload => {
+    const input = object(payload), lobby = member(input, true);
+    requireCondition(!lobby.started, "Players cannot be removed after the game starts.");
+    requireCondition(typeof input.playerId === "string" && input.playerId !== session.playerId, "Invalid player.");
+    requireCondition(lobby.players.some(player => player.id === input.playerId), "Player not found.");
+    for (const playerSession of sessions.values()) {
+      if (playerSession.playerId !== input.playerId) continue;
+      const target = playerSession.socketId ? io.sockets.sockets.get(playerSession.socketId) : undefined;
+      target?.leave(lobby.code);
+      target?.emit("kicked", { code: lobby.code });
+      playerSession.code = undefined;
     }
-    if (transaction.action === "bank-remove") {
-      const { playerId, amount } = transaction.details;
-      game.balances[playerId] += amount;
-      console.log("🔄 Bank-remove reversed:", { playerId, amount });
-    }
-
-    // Remove transaction from history
-    game.history.splice(transactionIndex, 1);
-
-    console.log("↩️ Specific undo completed:", transaction);
-
-    io.to(code).emit("game-updated", { ...game, code });
-    io.to(code).emit("transaction-history", game.history);
+    const timer = disconnectTimers.get(input.playerId);
+    if (timer) clearTimeout(timer);
+    disconnectTimers.delete(input.playerId);
+    lobby.players = lobby.players.filter(player => player.id !== input.playerId);
+    lobby.gameSettings.turnOrder = lobby.gameSettings.turnOrder.filter(id => id !== input.playerId);
+    if (lobby.gameSettings.firstPlayer === input.playerId) lobby.gameSettings.firstPlayer = lobby.hostId;
+    publish(lobby.code);
   });
-
-  // ✅ When player disconnects
   socket.on("disconnect", () => {
-    console.log("❌ Player disconnected:", socket.id);
-    for (const code in lobbies) {
-      const lobby = lobbies[code];
-      const index = lobby.players.findIndex((p) => p.id === socket.id);
-      if (index !== -1) {
-        lobby.players.splice(index, 1);
-        
-        // Remove from turn order as well
-        const turnIndex = lobby.gameSettings.turnOrder.indexOf(socket.id);
-        if (turnIndex !== -1) {
-          lobby.gameSettings.turnOrder.splice(turnIndex, 1);
-        }
-        
-        io.to(code).emit("lobby-updated", lobby);
-      }
-    }
+    if (session.socketId !== socket.id) return;
+    session.socketId = undefined;
+    const lobby = session.code ? lobbies.get(session.code) : undefined;
+    const player = lobby?.players.find(player => player.id === session.playerId);
+    if (!lobby || !player) return;
+    player.connected = false;
+    publish(lobby.code);
+    const timer = setTimeout(() => {
+      disconnectTimers.delete(session.playerId);
+      recoverDisconnected(lobby, session.playerId);
+    }, graceMs);
+    timer.unref();
+    disconnectTimers.set(session.playerId, timer);
   });
 });
 
-httpServer.listen(3001, "0.0.0.0", () => {
-  console.log("✅ Socket.IO server running on port 3001...");
-  console.log("🌐 Network access: http://192.168.1.9:3001");
+const port = Number(process.env.PORT || 3001);
+httpServer.listen(port, "0.0.0.0", () => {
+  const address = httpServer.address();
+  console.log(`Socket.IO server listening on port ${typeof address === "object" && address ? address.port : port}`);
 });
