@@ -2,14 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useSocket } from "../lib/useSocket";
+import { useGameConnection } from "../lib/useGameConnection";
 
 import type { GameSettings, LobbyState } from "../lib/types";
 
 interface LobbyProps { lobby: LobbyState; }
 
 export default function Lobby({ lobby }: LobbyProps) {
-  const { socket, playerId, connected } = useSocket();
+  const { connection, playerId, connected } = useGameConnection();
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"players" | "settings">("players");
   const [gameSettings, setGameSettings] = useState<GameSettings>(lobby.gameSettings);
@@ -18,19 +18,19 @@ export default function Lobby({ lobby }: LobbyProps) {
 
   const handleStartGame = () => {
     if (!connected) return;
-    socket.emit("start-game", { code: lobby.code });
+    connection.emit("start-game", { code: lobby.code });
   };
 
   const handleKickPlayer = (playerId: string) => {
     if (!connected) return;
-    socket.emit("kick-player", { code: lobby.code, playerId });
+    connection.emit("kick-player", { code: lobby.code, playerId });
   };
 
   const handleUpdateSettings = () => {
     if (!connected) return;
-    socket.emit("update-game-settings", { 
-      code: lobby.code, 
-      gameSettings 
+    connection.emit("update-game-settings", {
+      code: lobby.code,
+      gameSettings
     });
   };
 
@@ -99,8 +99,8 @@ export default function Lobby({ lobby }: LobbyProps) {
             <button
               onClick={() => setActiveTab("players")}
               className={`flex items-center space-x-2 md:space-x-3 px-4 md:px-8 py-2 md:py-4 rounded-full transition-all duration-300 ${
-                activeTab === "players" 
-                  ? "bg-gradient-to-r from-blue-500 to-purple-500 text-white shadow-lg transform scale-105" 
+                activeTab === "players"
+                  ? "bg-gradient-to-r from-blue-500 to-purple-500 text-white shadow-lg transform scale-105"
                   : "text-gray-600 hover:text-gray-800 hover:bg-white"
               }`}
             >
@@ -111,8 +111,8 @@ export default function Lobby({ lobby }: LobbyProps) {
               <button
                 onClick={() => setActiveTab("settings")}
                 className={`flex items-center space-x-2 md:space-x-3 px-4 md:px-8 py-2 md:py-4 rounded-full transition-all duration-300 ${
-                  activeTab === "settings" 
-                    ? "bg-gradient-to-r from-blue-500 to-purple-500 text-white shadow-lg transform scale-105" 
+                  activeTab === "settings"
+                    ? "bg-gradient-to-r from-blue-500 to-purple-500 text-white shadow-lg transform scale-105"
                     : "text-gray-600 hover:text-gray-800 hover:bg-white"
                 }`}
               >
@@ -130,8 +130,8 @@ export default function Lobby({ lobby }: LobbyProps) {
           <h3 className="text-2xl md:text-3xl font-bold text-gray-800 mb-4 md:mb-6 text-center">Players</h3>
           <div className="grid gap-3 md:gap-4">
             {lobby.players.map((player, index) => (
-              <div 
-                key={player.id} 
+              <div
+                key={player.id}
                 className="bg-white rounded-lg md:rounded-xl p-4 md:p-6 shadow-lg hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1"
               >
                 <div className="flex flex-col space-y-3 md:space-y-0 md:flex-row md:justify-between md:items-center">
@@ -170,7 +170,7 @@ export default function Lobby({ lobby }: LobbyProps) {
       {activeTab === "settings" && isHost && (
         <div className="bg-gradient-to-br from-green-50 to-blue-50 rounded-2xl p-8 mb-8">
           <h3 className="text-3xl font-bold text-gray-800 mb-8 text-center">Game Settings</h3>
-          
+
           <div className="grid gap-8">
             {/* Initial Balance */}
             <div className="bg-white rounded-xl p-6 shadow-lg">
@@ -280,7 +280,7 @@ export default function Lobby({ lobby }: LobbyProps) {
       )}
       <div className="text-center mt-4">
         <button disabled={!connected} className="text-gray-600 underline" onClick={() => {
-          socket.emit("leave-lobby", { code: lobby.code }, (result: { ok: boolean }) => {
+          connection.emit("leave-lobby", { code: lobby.code }, (result: { ok: boolean }) => {
             if (result.ok) router.replace("/");
           });
         }}>Lobiden ayrıl</button>

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { useSocket } from "../../../lib/useSocket";
+import { useGameConnection } from "../../../lib/useGameConnection";
 import type { GameState, LobbyState, RoomError } from "../../../lib/types";
 import PlayerList from "../../../components/PlayerList";
 import GameControls from "../../../components/GameControls";
@@ -12,7 +12,7 @@ export default function GamePage() {
   const params = useParams();
   const code = (Array.isArray(params.code) ? params.code[0] : params.code)?.trim().toUpperCase();
 
-  const { socket, playerId, connected, connectionError } = useSocket();
+  const { connection, playerId, connected, connectionError } = useGameConnection();
   const router = useRouter();
   const [lobby, setLobby] = useState<LobbyState | null>(null);
   const [game, setGame] = useState<GameState | null>(null);
@@ -34,18 +34,18 @@ export default function GamePage() {
     const onRoomError = (failure: RoomError) => {
       if (failure.code === code) setError(failure.message);
     };
-    socket.on("lobby-updated", onLobby);
-    socket.on("game-updated", onGame);
-    socket.on("error-message", onError);
-    socket.on("room-error", onRoomError);
-    if (connected && playerId) socket.emit("get-lobby-state", { code });
+    connection.on("lobby-updated", onLobby);
+    connection.on("game-updated", onGame);
+    connection.on("error-message", onError);
+    connection.on("room-error", onRoomError);
+    if (connected && playerId) connection.emit("get-lobby-state", { code });
     return () => {
-      socket.off("lobby-updated", onLobby);
-      socket.off("game-updated", onGame);
-      socket.off("error-message", onError);
-      socket.off("room-error", onRoomError);
+      connection.off("lobby-updated", onLobby);
+      connection.off("game-updated", onGame);
+      connection.off("error-message", onError);
+      connection.off("room-error", onRoomError);
     };
-  }, [socket, code, connected, playerId, router]);
+  }, [connection, code, connected, playerId, router]);
 
   // ✅ Eğer URL'de code yoksa
   if (!code) {
@@ -83,7 +83,7 @@ export default function GamePage() {
         <div className="mb-2 md:mb-4">
           <div className="bg-white rounded-xl md:rounded-2xl shadow-xl p-2 md:p-4">
             <button disabled={!connected} className="block ml-auto text-sm text-gray-600 underline" onClick={() => {
-              socket.emit("leave-lobby", { code }, (result: { ok: boolean }) => {
+              connection.emit("leave-lobby", { code }, (result: { ok: boolean }) => {
                 if (result.ok) router.replace("/");
               });
             }}>Oyundan ayrıl</button>

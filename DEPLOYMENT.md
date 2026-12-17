@@ -1,32 +1,27 @@
-# Canlı dağıtım
+# Tek Vercel uygulaması
 
-Bu uygulamada iki süreç var: Next.js arayüzü ve Socket.IO oyun sunucusu. Bu repoyu yalnızca Next.js projesi olarak Vercel'e dağıtmak, `socket-server.ts` dosyasını çalıştırmaz.
+Uygulama tek Next.js projesidir. Ayrı Express/Socket.IO sunucusu, Render servisi, `3001` portu veya `NEXT_PUBLIC_SOCKET_URL` gerekmez. Sayfalar oyun işlemlerini aynı origin üzerindeki `/api/game` adresine gönderir. Küçük oyuncu grubu için yaklaşık iki saniyelik eşzamanlama kullanılır.
 
-## Mevcut canlı hatanın kanıtı
+## Kurulum
 
-16 Aralık 2026'da `https://monopoly-bank-ruby.vercel.app` üzerinde servis edilen JavaScript paketinde `http://192.168.1.9:3001` bağlantısı görüldü. Vercel panelinde kaynak `main`, commit `c2f38e3` (`v5`) ve ortam değişkenleri boştu. Yeni düzeltmelerin yerelde bulunması veya eski commit'in yeniden deploy edilmesi canlı kodu güncellemez.
+1. Güncel kodu GitHub'daki `GoktugTutar/monopolyBank` deposuna gönderin.
+2. Vercel'deki mevcut `monopoly-bank` projesinin Storage bölümünden bir **Upstash Redis** deposu oluşturup bu projeye bağlayın. Plan ve sağlayıcı izinlerini onaylamadan önce kontrol edin. Var olan başka uygulamaların depolarını bu oyun için bağlamayın.
+3. Entegrasyonun `KV_REST_API_URL` / `KV_REST_API_TOKEN` veya `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` değişkenlerini **Production** ortamına eklediğini doğrulayın. Bunlar yalnızca sunucuda kullanılır.
+4. Uygulamayı yeniden deploy edin. Ortam değişkenlerinin değişmesi mevcut çalışan dağıtıma otomatik uygulanmaz.
+5. Canlı adreste iki ayrı sekmeden lobi oluşturma, davet bağlantısıyla katılma, başlatma, transfer, yenileme ve ayrılma akışlarını doğrulayın.
 
-## Dağıtım sırası
+Redis yapılandırılmamışsa sayfalar açılır ancak oyun API'si açıklayıcı bir `STORE_NOT_CONFIGURED` yanıtı verir. Vercel üzerinde belleğe sessizce dönülmez; farklı sunucu kopyaları birbirinden habersiz oyunlar oluşturmaz.
 
-1. Bu düzeltmeleri ve `render.yaml` dosyasını `GoktugTutar/monopolyBank` GitHub deposuna gönder.
-2. Render'da bu depodan bir Blueprint oluştur. Hazır `render.yaml`, tek bir **Free** Node Web Service tanımlar; önyüz Vercel'de kalır. Ücretli plan seçme. Depo erişimi/hesap bağlantısı Render panelinden tamamlanır.
-3. Sunucu hazır olduğunda panelin verdiği gerçek HTTPS adresini kopyala. Servis adından bir adres varsayma. `<sunucu-adresi>/health` isteği `{"status":"ok"}` dönmeli.
-4. Vercel → `monopoly-bank` → Settings → Environment Variables bölümünde **Production** için `NEXT_PUBLIC_SOCKET_URL` değerini bu HTTPS adresi yap. Bu değişken derleme sırasında tarayıcı paketine yazılır; ayarladıktan sonra yeni kodu yeniden deploy et.
-5. Render'daki `CORS_ORIGINS` değeri `https://monopoly-bank-ruby.vercel.app` olmalı. Ek özel alan adı kullanılacaksa virgülle ekle. Preview dağıtımlarını aynı sunucuya bağlayacaksan onların tam origin'ini ayrıca tanımla.
-6. Canlı sitede iki ayrı sekmeden kod üretme, katılma, başlatma, transfer ve sayfa yenileme akışlarını test et. Canlı doğrulama yapılmadan işi tamamlanmış sayma.
+## Veri ve eşzamanlılık
 
-## Komutlar
+- Tek küçük uygulama durumu, Redis anahtarında saklanır. Varsayılan anahtar `monopoly:production:v1`; Preview ve yerel ortamlar farklı anahtar kullanır.
+- İki istek aynı sürümü değiştirirse Redis Lua karşılaştırmalı kayıt yalnızca birini kabul eder. Diğer istek güncel veriyi okuyup yeniden hesaplar.
+- Son 50 başarılı işlem kimliği her oturum için tutulur. Ağ tekrarlarında para işlemleri iki kez uygulanmaz.
+- Redis bağlantısı koptuğunda işlem başarılı gösterilmez. Aynı kimlikle yeniden denenebilir.
+- Oyun verisi sunucu kopyasının yeniden başlamasından etkilenmez. Bir gün kullanılmayan oyunlar temizlenir; veriler kalıcı arşiv amacıyla tutulmaz.
 
-- Sunucu derlemesi: `npm run build:server`
-- Derlenmiş sunucuyu başlatma: `npm run start:server`
-- Yerel sunucu: `npm run server`
-- Sunucu testleri: `npm test`
-- Next.js derlemesi: `npm run build`
+`GAME_STORE_KEY` isteğe bağlıdır. Canlı anahtarı geliştirme/test ortamıyla paylaşmayın. Redis REST token'ı Vercel'in gizli sunucu değişkeninde kalmalıdır.
 
-Sunucu, platformun verdiği `PORT` üzerinde `0.0.0.0` adresinde dinler. `/health` yalnızca sağlık bilgisi döndürür; oturum veya oyun verisi içermez. Vercel derlemesi, eksik/yerel/HTTP oyun sunucusu adresinde açıklayıcı hata vererek durur; çalışmayan bir arayüzün yanlışlıkla yayımlanması önlenir.
+## Yerel test
 
-## Sınırlar
-
-Bu dağıtım oyun durumunu tek Node sürecinin belleğinde tutar. Sunucu yeniden başlatıldığında oyunlar sıfırlanır; birden fazla backend instance kullanma. Render Free, 15 dakika trafik gelmeyince uyur ve sonraki bağlantıda uyanması yaklaşık bir dakika sürebilir. Kalıcı oyun saklama veya kesintisiz kullanım istenirse ayrıca tasarlanmalıdır.
-
-Kaynaklar: [Render Blueprint](https://render.com/docs/blueprint-spec), [Render Free sınırları](https://render.com/docs/free).
+`npm run dev` tek başına yeterlidir. Yerel Redis testi istenirse `.env.local` içine depoya ait gizli değişkenler ve farklı bir `GAME_STORE_KEY` ekleyin. `GAME_STORE=redis` ayarı yerelde de Redis'i zorunlu kılar.

@@ -3,40 +3,40 @@
 import { useState, useEffect } from "react";
 
 import { useRouter } from "next/navigation";
-import { useSocket } from "../lib/useSocket";
+import { useGameConnection } from "../lib/useGameConnection";
 import type { LobbyState } from "../lib/types";
 
 export default function LobbyClient({ initialCode = "" }: { initialCode?: string }) {
   const [name, setName] = useState("");
   const [code, setCode] = useState(initialCode);
   const [error, setError] = useState("");
-  const { socket, playerId, connected, connectionError } = useSocket();
+  const { connection, playerId, connected, connectionError } = useGameConnection();
   const router = useRouter();
 
   useEffect(() => {
     const onLobby = (lobby: LobbyState) => router.replace(`/${lobby.started ? "game" : "lobby"}/${lobby.code}`);
     const onError = (message: string) => setError(message);
-    socket.on("lobby-updated", onLobby);
-    socket.on("error-message", onError);
-    if (connected && playerId) socket.emit("restore-session");
+    connection.on("lobby-updated", onLobby);
+    connection.on("error-message", onError);
+    if (connected && playerId) connection.emit("restore-session");
     return () => {
-      socket.off("lobby-updated", onLobby);
-      socket.off("error-message", onError);
+      connection.off("lobby-updated", onLobby);
+      connection.off("error-message", onError);
     };
-  }, [socket, router, connected, playerId]);
+  }, [connection, router, connected, playerId]);
 
   const handleCreateLobby = () => {
     if (!connected || !playerId) return;
     if (!name.trim()) return setError("Lütfen adınızı girin.");
     setError("");
-    socket.emit("create-lobby", name.trim());
+    connection.emit("create-lobby", name.trim());
   };
 
   const handleJoinLobby = () => {
     if (!connected || !playerId) return;
     if (!name.trim() || !code.trim()) return setError("Adınızı ve lobi kodunu girin.");
     setError("");
-    socket.emit("join-lobby", { code: code.trim().toUpperCase(), name: name.trim() });
+    connection.emit("join-lobby", { code: code.trim().toUpperCase(), name: name.trim() });
   };
 
   const UserIcon = () => (

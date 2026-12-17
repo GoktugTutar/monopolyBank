@@ -1,6 +1,6 @@
 "use client";
 
-import { getSocket } from "../lib/socket";
+import { getGameClient } from "../lib/gameClient";
 
 import type { Transaction } from "../lib/types";
 
@@ -17,10 +17,10 @@ interface Props {
 }
 
 export default function TransactionHistory({ isHost, lobbyCode, players, history }: Props) {
-  const socket = getSocket();
+  const connection = getGameClient();
 
   const handleUndo = () => {
-    socket.emit("undo-transaction", { code: lobbyCode });
+    connection.emit("undo-transaction", { code: lobbyCode });
   };
 
   const handleUndoSpecific = (transaction: Transaction) => {
@@ -31,7 +31,7 @@ export default function TransactionHistory({ isHost, lobbyCode, players, history
     );
     
     if (confirmed) {
-      socket.emit("undo-specific-transaction", { code: lobbyCode, transactionId });
+      connection.emit("undo-specific-transaction", { code: lobbyCode, transactionId });
     }
   };
 

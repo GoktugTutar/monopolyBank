@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { getSocket } from "../lib/socket";
+import { getGameClient } from "../lib/gameClient";
 
 interface GameControlsProps {
   lobbyCode: string;      // hangi lobby'deyiz
@@ -20,7 +20,7 @@ export default function GameControls({
 }: GameControlsProps) {
   const [amount, setAmount] = useState(0);
   const [targetId, setTargetId] = useState("");
-  const socket = getSocket();
+  const connection = getGameClient();
 
   const isMyTurn = !!myPlayerId && currentPlayerId === myPlayerId;
 
@@ -33,7 +33,7 @@ export default function GameControls({
   const handleTransfer = () => {
     if (!isMyTurn) return alert("It's not your turn!");
     if (!targetId || amount <= 0) return alert("Target player and amount required!");
-    socket.emit("transfer-money", {
+    connection.emit("transfer-money", {
       code: lobbyCode,
       from: myPlayerId,
       to: targetId,
@@ -46,7 +46,7 @@ export default function GameControls({
   const handleAddFromBank = () => {
     if (!isMyTurn) return alert("It's not your turn!");
     if (amount <= 0) return alert("Amount required!");
-    socket.emit("bank-action", {
+    connection.emit("bank-action", {
       code: lobbyCode,
       playerId: myPlayerId,
       amount,
@@ -59,7 +59,7 @@ export default function GameControls({
   const handleRemoveFromBank = () => {
     if (!isMyTurn) return alert("It's not your turn!");
     if (amount <= 0) return alert("Amount required!");
-    socket.emit("bank-action", {
+    connection.emit("bank-action", {
       code: lobbyCode,
       playerId: myPlayerId,
       amount,
@@ -71,7 +71,7 @@ export default function GameControls({
   // End turn
   const handleEndTurn = () => {
     if (!isMyTurn) return alert("It's not your turn!");
-    socket.emit("end-turn", { code: lobbyCode });
+    connection.emit("end-turn", { code: lobbyCode });
   };
 
   const MoneyIcon = () => (

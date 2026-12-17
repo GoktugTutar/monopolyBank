@@ -4,14 +4,14 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Lobby from "../../../components/Lobby";
 import LobbyClient from "../../../components/LobbyClient";
-import { useSocket } from "../../../lib/useSocket";
+import { useGameConnection } from "../../../lib/useGameConnection";
 import type { GameState, LobbyState, RoomError } from "../../../lib/types";
 
 export default function LobbyPage() {
   const params = useParams();
   const code = String(params.code || "").trim().toUpperCase();
   const router = useRouter();
-  const { socket, playerId, connected, connectionError } = useSocket();
+  const { connection, playerId, connected, connectionError } = useGameConnection();
   const [lobby, setLobby] = useState<LobbyState | null>(null);
   const [error, setError] = useState("");
   const [needsJoin, setNeedsJoin] = useState(false);
@@ -32,20 +32,20 @@ export default function LobbyPage() {
     };
     const onError = (message: string) => setError(message);
     const onKick = () => { setLobby(null); setNeedsJoin(true); setError("Lobiden çıkarıldınız."); };
-    socket.on("lobby-updated", onLobby);
-    socket.on("game-updated", onGame);
-    socket.on("room-error", onRoomError);
-    socket.on("error-message", onError);
-    socket.on("kicked", onKick);
-    if (connected && playerId) socket.emit("get-lobby-state", { code });
+    connection.on("lobby-updated", onLobby);
+    connection.on("game-updated", onGame);
+    connection.on("room-error", onRoomError);
+    connection.on("error-message", onError);
+    connection.on("kicked", onKick);
+    if (connected && playerId) connection.emit("get-lobby-state", { code });
     return () => {
-      socket.off("lobby-updated", onLobby);
-      socket.off("game-updated", onGame);
-      socket.off("room-error", onRoomError);
-      socket.off("error-message", onError);
-      socket.off("kicked", onKick);
+      connection.off("lobby-updated", onLobby);
+      connection.off("game-updated", onGame);
+      connection.off("room-error", onRoomError);
+      connection.off("error-message", onError);
+      connection.off("kicked", onKick);
     };
-  }, [socket, code, router, connected, playerId]);
+  }, [connection, code, router, connected, playerId]);
 
   return <main className="flex flex-col items-center justify-center min-h-screen bg-gradient-to-br from-blue-400 via-purple-500 to-indigo-600 p-4">
     {(error || connectionError || !connected) && <p role="status" className="bg-white text-red-600 rounded p-3 mb-4">{error || connectionError || "Sunucuya bağlanılıyor..."}</p>}
