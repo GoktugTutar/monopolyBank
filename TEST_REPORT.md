@@ -30,7 +30,11 @@ Kod/isim doğrulama, tekrarlı katılım, başlangıç koşulları, kurucu izinl
 
 ## Canlı ortam
 
-Vercel CLI `0ffg` hesabında doğrulandı ve mevcut `gs-projects-7988eab3/monopoly-bank` projesine bağlandı. Upstash Free planı seçildi; otomatik ücretli yükseltme kapalı. Sağlayıcı koşullarının hesap sahibi tarafından kabulü istendi. Canlı Redis bağlantısı ve dağıtım henüz tamamlanmadı.
+Vercel CLI `0ffg` hesabında doğrulandı ve mevcut `gs-projects-7988eab3/monopoly-bank` projesine bağlandı. Hesap sahibi Upstash koşullarını kabul etti. `monopoly-bank` adlı sahipli Upstash Redis deposu Free planında oluşturuldu; otomatik ücretli yükseltme kapalı seçildi ve yalnızca Production ortamına bağlandı. Gizli değişkenler entegrasyon tarafından yönetiliyor.
+
+`ea33255` (`fixed`) commit'i GitHub `main` dalına pushlandı. Vercel üretim dağıtımı `dpl_59MJxuV9FMsEQZ7d8Fx2TWwHRZDc` Ready oldu ve [mevcut canlı adrese](https://monopoly-bank-ruby.vercel.app) atandı. `node scripts/smoke.cjs https://monopoly-bank-ruby.vercel.app` başarılı: canlı sayfa, oluşturma, katılma, başlatma, eşzamanlı bakiye güncellemeleri, transfer, yinelenen isteğin tek kez uygulanması, oturum geri yükleme, sıra ve yabancı oda erişiminin reddi doğrulandı. Test oyuncuları sonunda odadan ayrıldı.
+
+Bu raporun son güncellemesi yalnızca dağıtım sonucunu kaydeder; doğrulanan uygulama kodunu değiştirmez.
 
 ## Sınırlar
 
